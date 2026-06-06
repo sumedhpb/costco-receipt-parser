@@ -1,6 +1,6 @@
 # Receipt Parser & Categorizer
 
-A local web service that accepts receipt images, processes them using a powerful dual-model AI pipeline (Vision model for OCR + Reasoning model for categorization), and sends an expense summary to a Slack webhook categorized into:
+Accepts Costco receipt images, processes them using a **self-hosted AI pipeline (self-hosted Vision model for OCR + self hosted Reasoning model for categorization)**, and sends an expense summary to a Slack webhook categorized into:
 - Groceries
 - Household (Non-Grocery)
 - Others
@@ -43,7 +43,7 @@ For detailed technical design, see the [Architecture Overview](ARCHITECTURE.md).
   - `MAX_RETRIES`: Number of times to retry querying the models if the JSON response format is malformed (default 2).
 
 ## Usage
-Upload images at http://<your-ip>:8000
+Upload one or more images of a single Costco receipt at http://your-ip:8000
 
 # Example of response on slack
 ```
