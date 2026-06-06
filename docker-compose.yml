@@ -1,0 +1,12 @@
+services:
+  app:
+    build: .
+    container_name: receipt_parser
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+      - ./uploads:/app/uploads
+    env_file:
+      - .env
+

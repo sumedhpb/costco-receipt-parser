@@ -1,0 +1,286 @@
+"""
+Stage 2: Reasoning & Categorization using a text-only LLM.
+
+Takes raw OCR output (item names + prices) and uses Gemma4 (or similar)
+to decode abbreviations and assign categories. This is a TEXT-ONLY call —
+no images are sent, making it fast and reliable.
+"""
+
+import json
+import logging
+from collections import defaultdict
+
+from openai import AsyncOpenAI
+
+from app.config import settings
+from app.models import RawItem, ReceiptItem, VALID_CATEGORIES
+from app.utils import strip_markdown_fences
+
+log = logging.getLogger("receipt_parser")
+
+
+def _get_reasoning_client() -> AsyncOpenAI:
+    """Returns an AsyncOpenAI client pointed at the reasoning model."""
+    return AsyncOpenAI(
+        base_url=settings.reasoning_base_url,
+        api_key="not-needed",
+    )
+
+
+CATEGORIZE_PROMPT = """You are a receipt item classifier. Below is a list of items extracted via OCR from a grocery/warehouse store receipt (Costco, Walmart, etc.).
+
+For EACH item you must:
+1. DECODE the abbreviation into a full, human-readable product name.
+   Examples: "KS BATH TIS" → "Kirkland Signature Bath Tissue", "ORG BANANA" → "Organic Bananas", "INST SAVINGS" → "Instant Savings (Discount)"
+2. Assign EXACTLY ONE category using common-sense consumer retail classification:
+
+   A) "groceries"
+   Items primarily purchased for human consumption, including:
+   - Fresh produce (fruits, vegetables, herbs)
+   - Dairy and eggs
+   - Bread, bakery items
+   - Frozen foods
+   - Snacks, candy, desserts
+   - Beverages (water, soda, juice, coffee, tea, alcohol)
+   - Packaged foods, canned goods, condiments, spices
+   - Deli and prepared foods
+   Rule: If the primary purpose is to be eaten or drunk by humans, classify as "groceries".
+
+   B) "household"
+   Non-food consumables used in the home or for personal care, including:
+   - Cleaning supplies
+   - Laundry products
+   - Paper products (toilet paper, paper towels, tissues)
+   - Personal care and hygiene items (soap, shampoo, toothpaste, deodorant, razors)
+   - Health and wellness consumables (vitamins, supplements, first aid supplies)
+   - Kitchen consumables (trash bags, aluminum foil, plastic wrap, dish soap)
+   - Batteries, light bulbs, air filters
+   - Pet supplies that are not food
+   - General-purpose household tools and supplies (scissors, tape, glue, rulers, measuring tape, sewing kits, flashlights)
+   Rule: If the item is regularly consumed, replaced, or used up as part of maintaining a household or personal hygiene — OR is a small general-purpose tool typically kept in a home — classify as "household".
+
+   C) "others"
+   Everything else, including:
+   - Clothing, footwear, jewelry
+   - Electronics and accessories
+   - Furniture and home décor
+   - Appliances
+   - Sporting goods
+   - Toys and games
+   - Automotive products
+   - Heavy-duty hardware and power tools (drills, saws, wrenches)
+   - Specialized office equipment (printers, monitors)
+   - Membership fees, subscriptions, services, gift cards
+   Rule: If the item is neither food/drink for human consumption nor a household/personal-care consumable or general home tool, classify as "others".
+   Tie-breaker: scissors, tape, glue, and similar small tools found in any home are "household", NOT "others".
+
+   Tie-breakers:
+   - Classify based on the item's primary intended use, not where it is sold.
+   - When uncertain, prefer the category that best matches how an average shopper would think about the item.
+   - Return only one of: "groceries", "household", "others".
+
+IMPORTANT RULES:
+- Most items in a grocery store receipt are food. When a truncated name is ambiguous between food and non-food, strongly prefer "groceries".
+- Receipt printers truncate names aggressively: "plate" usually means "platter" (food), "tin" usually means "cookie tin" (food), "bar" usually means "granola bar" (food).
+- ORDER: Output ALL items in the EXACT SAME ORDER as the input list. Do NOT reorder, group, or reorganize items for any reason. The positional order is critical for discount attribution.
+- DISCOUNTS: A discount/coupon usually appears immediately after the item it applies to. If an item looks like a discount (e.g. its name is just a promotional number like "Item 2727590" following a related product, or it says "savings"), you MUST ensure its price is a NEGATIVE number.
+- DISCOUNT CATEGORIES: Discount/coupon line items MUST keep the exact same category as the item they apply to (the item immediately before it) so they group together correctly.
+- Do NOT change the price or quantity for normal items — copy them exactly from the input.
+
+INPUT ITEMS:
+{items_json}
+
+Return ONLY a raw JSON object with this structure. No markdown, no explanation.
+
+CRITICAL FORMAT RULES for every item:
+- "category" value must be EXACTLY one bare word — groceries, household, or others. No prefix, no colon, no extra text.
+  CORRECT: "category": "groceries"
+  WRONG:   "category": "category: groceries"
+- "quantity" must be a whole number (integer). NEVER put a price value in the quantity field.
+- "price" must always be present as a number. NEVER omit it.
+
+{{
+  "items": [
+    {{"raw_name": "KS BATH TIS", "item": "Kirkland Signature Bath Tissue", "quantity": 1, "price": 24.99, "category": "household"}},
+    {{"raw_name": "ORG BANANA", "item": "Organic Bananas", "quantity": 1, "price": 1.49, "category": "groceries"}}
+  ]
+}}"""
+
+
+async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
+    """
+    Send raw OCR items to the reasoning model for abbreviation decoding
+    and category assignment. This is a text-only call — no images.
+    """
+    if not raw_items:
+        return []
+
+    # Serialize raw items to JSON for the prompt
+    items_json = json.dumps(
+        [item.model_dump() for item in raw_items],
+        indent=2,
+    )
+    prompt = CATEGORIZE_PROMPT.format(items_json=items_json)
+
+    log.info(
+        "🧠 [Reasoning] Sending %d item(s) to %s for categorization...",
+        len(raw_items), settings.reasoning_model_name,
+    )
+
+    client = _get_reasoning_client()
+    response = await client.chat.completions.create(
+        model=settings.reasoning_model_name,
+        messages=[{"role": "user", "content": prompt}],
+        max_tokens=4096,
+        response_format={"type": "json_object"},
+    )
+
+    raw_content = response.choices[0].message.content or ""
+    log.info("📜 [Reasoning] Raw response:\n%s", raw_content)
+
+    if not raw_content.strip():
+        raise ValueError("Reasoning model returned an empty response")
+
+    raw = strip_markdown_fences(raw_content)
+    parsed = json.loads(raw)
+
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Expected a JSON object from reasoning, got: {type(parsed)}")
+
+    # Extract the items list
+    items_data = parsed.get("items")
+    if items_data is None:
+        for key, val in parsed.items():
+            if isinstance(val, list):
+                log.warning("⚠️  [Reasoning] No 'items' key, using list from '%s'", key)
+                items_data = val
+                break
+    if items_data is None:
+        raise ValueError(f"No items in reasoning response. Keys: {list(parsed.keys())}")
+
+    # Build a lookup of Stage 1 prices/quantities keyed by raw item text.
+    # Stage 1 (OCR) is the authoritative source — Stage 2 must not alter prices.
+    stage1_lookup: dict[str, RawItem] = {item.item: item for item in raw_items}
+
+    # Parse into typed models with validation
+    enriched: list[ReceiptItem] = []
+    for i, item_data in enumerate(items_data):
+        try:
+            # Ensure category is valid. Models sometimes output "category: groceries"
+            # instead of just "groceries" — scan the string for a valid token first.
+            cat = str(item_data.get("category", "others")).lower().strip()
+            if cat not in VALID_CATEGORIES:
+                cat = next((v for v in VALID_CATEGORIES if v in cat), "others")
+                if cat != "others":
+                    log.warning(
+                        "⚠️  [Reasoning] Malformed category for item %d — extracted '%s' from '%s'",
+                        i, cat, item_data.get("category"),
+                    )
+            item_data["category"] = cat
+
+            # Ensure raw_name exists (fall back to item name)
+            if "raw_name" not in item_data:
+                item_data["raw_name"] = item_data.get("item", f"Item {i + 1}")
+
+            receipt_item = ReceiptItem(**item_data)
+
+            # Restore Stage 1 price/quantity — reasoning models can hallucinate numbers.
+            # Exception: if Stage 2 FLIPPED the sign (positive→negative or vice versa),
+            # that is almost certainly a legitimate discount correction (e.g. Costco
+            # trailing-minus prices that OCR reads as positive). Keep the Stage 2 sign.
+            original = stage1_lookup.get(receipt_item.raw_name)
+            if original is not None:
+                stage2_flipped_sign = (original.price >= 0) != (receipt_item.price >= 0)
+                if stage2_flipped_sign:
+                    log.info(
+                        "ℹ️  [Reasoning] Sign corrected for '%s': Stage1=$%.2f → Stage2=$%.2f (keeping)",
+                        receipt_item.raw_name, original.price, receipt_item.price,
+                    )
+                else:
+                    if receipt_item.price != original.price:
+                        log.warning(
+                            "⚠️  [Reasoning] Price drift for '%s': Stage2=$%.2f → restored Stage1=$%.2f",
+                            receipt_item.raw_name, receipt_item.price, original.price,
+                        )
+                        receipt_item.price = original.price
+                    if receipt_item.quantity != original.quantity:
+                        log.warning(
+                            "⚠️  [Reasoning] Quantity drift for '%s': Stage2=%d → restored Stage1=%d",
+                            receipt_item.raw_name, receipt_item.quantity, original.quantity,
+                        )
+                        receipt_item.quantity = original.quantity
+
+            enriched.append(receipt_item)
+        except Exception as e:
+            log.warning("⚠️  [Reasoning] Failed to parse item %d: %s — %s", i, item_data, e)
+            raw_name = str(item_data.get("raw_name", item_data.get("item", "")))
+            original = stage1_lookup.get(raw_name)
+            # Recover category from Stage 2's response — don't lose it just because
+            # another field (e.g. quantity/price swap) failed validation.
+            # Also handles malformed values like "category: groceries".
+            recovered_cat = str(item_data.get("category", "others")).lower().strip()
+            if recovered_cat not in VALID_CATEGORIES:
+                recovered_cat = next((v for v in VALID_CATEGORIES if v in recovered_cat), "others")
+            enriched.append(ReceiptItem(
+                item=str(item_data.get("item", f"Unknown Item {i + 1}")),
+                raw_name=raw_name,
+                quantity=original.quantity if original else 1,
+                price=original.price if original else float(item_data.get("price", 0)),
+                category=recovered_cat,
+            ))
+
+    # Restore Stage 1 ordering as a safety net — if Stage 2 reordered items the
+    # positional discount-folding logic in post-processing would apply discounts to
+    # the wrong parent items.  We consume Stage 1 positions in order so that duplicate
+    # raw names (same item bought twice) are handled correctly.
+    stage1_positions: dict[str, list[int]] = defaultdict(list)
+    for idx, raw in enumerate(raw_items):
+        stage1_positions[raw.item].append(idx)
+
+    stage1_cursors: dict[str, int] = defaultdict(int)
+    ranked: list[tuple[int, ReceiptItem]] = []
+    for item in enriched:
+        positions = stage1_positions.get(item.raw_name, [])
+        cursor = stage1_cursors[item.raw_name]
+        rank = positions[cursor] if cursor < len(positions) else len(raw_items) + len(ranked)
+        stage1_cursors[item.raw_name] += 1
+        ranked.append((rank, item))
+
+    enriched = [item for _, item in sorted(ranked, key=lambda x: x[0])]
+
+    log.info("🧠 [Reasoning] Categorized %d item(s)", len(enriched))
+    return enriched
+
+
+async def categorize_with_context(item_name: str, search_context: str) -> str:
+    """
+    Given an item name and web search context, asks the reasoning model
+    to categorize it. Used as a fallback for items marked as 'unknown'.
+    Returns one of: groceries, household, others.
+    """
+    client = _get_reasoning_client()
+    prompt = f"""An item on a receipt could not be identified. Here is the item name as it appears on the receipt:
+"{item_name}"
+
+Here is additional context from a web search about this item:
+"{search_context}"
+
+Based on this, categorize the item into exactly one of these categories:
+- groceries (food items, beverages, snacks, produce, dairy, meat, etc.)
+- household (household supplies, cleaning products, paper goods, personal care, etc.)
+- others (clothing, electronics, tools, sporting goods, anything else)
+
+Return ONLY a single JSON object like this, no other text:
+{{"category": "groceries"}}"""
+
+    response = await client.chat.completions.create(
+        model=settings.reasoning_model_name,
+        messages=[{"role": "user", "content": prompt}],
+        max_tokens=64,
+        response_format={"type": "json_object"},
+    )
+    raw = strip_markdown_fences(response.choices[0].message.content or "")
+    parsed = json.loads(raw)
+    cat = parsed.get("category", "others").lower()
+    log.info("  ✅ Categorized with context → %s", cat)
+    return cat if cat in VALID_CATEGORIES else "others"
