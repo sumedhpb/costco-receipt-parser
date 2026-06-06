@@ -112,8 +112,10 @@ async def send_to_slack(
             resp = await client.post(settings.slack_webhook_url, json={"blocks": blocks})
             resp.raise_for_status()
             log.info("📨 Slack message sent successfully")
+        except httpx.HTTPStatusError as e:
+            log.error("❌ Failed to send to Slack: HTTP %d", e.response.status_code)
         except Exception as e:
-            log.error("❌ Failed to send to Slack: %s", e)
+            log.error("❌ Failed to send to Slack: %s", type(e).__name__)
 
 
 

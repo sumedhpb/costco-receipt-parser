@@ -101,6 +101,21 @@
       object-fit: cover;
       display: block;
     }
+    .thumb .pdf-icon {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 8px;
+      text-align: center;
+    }
+    .thumb .pdf-icon svg { color: #f87171; }
     .thumb .remove-btn {
       position: absolute;
       top: 4px;
@@ -259,28 +274,28 @@
   <div class="header">
     <span class="icon">🧾</span>
     <h1>Receipt Parser</h1>
-    <p>Upload photos of your receipts — we'll handle the rest.</p>
+    <p>Upload photos or PDFs of your receipts — we'll handle the rest.</p>
   </div>
 
   <div class="card">
     <!-- Count row -->
     <div class="count-row" id="count-row" style="display:none;">
-      <span>Photos added</span>
+      <span>Files added</span>
       <span class="count-badge" id="count-badge">0</span>
     </div>
 
     <!-- Preview grid -->
     <div id="preview-grid"></div>
 
-    <!-- Hidden file input: opens camera on mobile -->
-    <input type="file" id="file-input" accept="image/*" capture="environment" />
+    <!-- Hidden file input -->
+    <input type="file" id="file-input" accept="image/*,application/pdf" multiple />
 
-    <!-- Add Photo button -->
+    <!-- Add File button -->
     <button class="add-btn" id="add-btn" onclick="document.getElementById('file-input').click()">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/>
       </svg>
-      Add Photo
+      Add Photo or PDF
     </button>
 
     <!-- Submit button -->
@@ -314,26 +329,42 @@
     const submitBtn = document.getElementById('submit-btn');
 
     fileInput.addEventListener('change', () => {
-      const file = fileInput.files[0];
-      if (!file) return;
-      files.push(file);
-      addThumb(file, files.length - 1);
+      Array.from(fileInput.files).forEach(file => {
+        files.push(file);
+        addThumb(file, files.length - 1);
+      });
       fileInput.value = ''; // reset so same file can be re-selected
       updateUI();
     });
 
     function addThumb(file, index) {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const wrapper = document.createElement('div');
-        wrapper.className = 'thumb';
-        wrapper.id = `thumb-${index}`;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'thumb';
+      wrapper.id = `thumb-${index}`;
+      const removeBtn = `<button class="remove-btn" onclick="removePhoto(${index})" title="Remove">✕</button>`;
+
+      if (file.type === 'application/pdf') {
+        const name = file.name.length > 16 ? file.name.slice(0, 14) + '…' : file.name;
         wrapper.innerHTML = `
-          <img src="${e.target.result}" alt="Receipt photo ${index + 1}" />
-          <button class="remove-btn" onclick="removePhoto(${index})" title="Remove">✕</button>`;
+          <div class="pdf-icon">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/>
+              <line x1="9" y1="13" x2="15" y2="13"/><line x1="9" y1="17" x2="15" y2="17"/><polyline points="9 9 10 9"/>
+            </svg>
+            ${name}
+          </div>
+          ${removeBtn}`;
         grid.appendChild(wrapper);
-      };
-      reader.readAsDataURL(file);
+      } else {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          wrapper.innerHTML = `
+            <img src="${e.target.result}" alt="Receipt ${index + 1}" />
+            ${removeBtn}`;
+          grid.appendChild(wrapper);
+        };
+        reader.readAsDataURL(file);
+      }
     }
 
     function removePhoto(index) {
@@ -349,9 +380,10 @@
       badge.textContent = n;
       countRow.style.display = n > 0 ? 'flex' : 'none';
       submitBtn.disabled = n === 0;
+      const icon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`;
       submitBtn.innerHTML = n > 0
-        ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg> Send ${n} Photo${n > 1 ? 's' : ''} to Slack`
-        : `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg> Send to Slack`;
+        ? `${icon} Send ${n} File${n > 1 ? 's' : ''} to Slack`
+        : `${icon} Send to Slack`;
     }
 
     async function submitReceipts() {

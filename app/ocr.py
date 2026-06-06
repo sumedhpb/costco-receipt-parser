@@ -40,6 +40,15 @@ Also extract the receipt-level totals printed on the receipt (usually near the b
 - "subtotal": the subtotal amount before tax
 If these are not visible in any photo, use null.
 
+EXCLUDE completely — do NOT add these to the items list under any circumstances:
+- Membership, loyalty, or account numbers (e.g. "Member# 123456789")
+- Transaction IDs, order numbers, or confirmation codes
+- Store numbers, terminal IDs, or cashier names/IDs
+- Dates and times
+- Tax lines, totals, payment method lines, or change-due lines
+- Addresses, phone numbers, or any store contact information
+- Barcodes, QR code text, or any string that is purely a numeric ID with no price
+
 Return ONLY a raw JSON object. No markdown, no explanation.
 Example:
 {

@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.pipeline import process_receipts
+from app.utils import pdf_to_images
 
 # ── Logging Setup ────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -24,6 +25,10 @@ logging.basicConfig(
     datefmt="%Y-%m-%d %H:%M:%S",
 )
 log = logging.getLogger("receipt_parser")
+
+# httpx logs every HTTP request (including full URLs) at INFO level.
+# Suppress to WARNING so the Slack webhook URL never appears in logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 # ── FastAPI App ──────────────────────────────────────────────────────────────
 app = FastAPI(title="Receipt Parser")
@@ -61,18 +66,27 @@ async def upload_receipts(
     """
     log.info("📥 Received %d file(s): %s", len(files), [f.filename for f in files])
 
+    output_dir = settings.storage_dir if settings.store_images else "/tmp"
     saved_paths: list[str] = []
+
     for file in files:
-        ext = os.path.splitext(file.filename or "receipt.jpg")[1] or ".jpg"
+        ext = os.path.splitext(file.filename or "receipt.jpg")[1].lower() or ".jpg"
         unique_name = f"{uuid.uuid4()}{ext}"
-        dest = (
-            os.path.join(settings.storage_dir, unique_name)
-            if settings.store_images
-            else f"/tmp/{unique_name}"
-        )
+        dest = os.path.join(output_dir, unique_name)
+
         with open(dest, "wb") as buf:
             shutil.copyfileobj(file.file, buf)
-        saved_paths.append(dest)
+
+        if ext == ".pdf":
+            # Convert each page to a PNG and queue those instead of the PDF.
+            # The rendered PNGs go into the same output_dir so store_images
+            # and pipeline cleanup both work correctly.
+            image_paths = pdf_to_images(dest, output_dir)
+            saved_paths.extend(image_paths)
+            os.remove(dest)  # the PDF itself is no longer needed
+            log.info("📄 Expanded PDF '%s' into %d image(s)", file.filename, len(image_paths))
+        else:
+            saved_paths.append(dest)
 
     log.info("💾 Saved %d file(s). Queuing background processing...", len(saved_paths))
     background_tasks.add_task(process_receipts, saved_paths)
