@@ -29,7 +29,7 @@ def enforce_discount_prices(items: list[ReceiptItem]) -> list[ReceiptItem]:
         name_lower = item.item.lower()
         if item.price > 0 and any(kw in name_lower for kw in DISCOUNT_KEYWORDS):
             log.info(
-                "📉 Flipped positive price to negative for discount: '%s' ($%.2f → $-%.2f)",
+                "Flipped positive price to negative for discount: '%s' ($%.2f → $-%.2f)",
                 item.item, item.price, item.price,
             )
             item.price = -item.price
@@ -46,7 +46,7 @@ def fold_discounts_into_parents(items: list[ReceiptItem]) -> list[ReceiptItem]:
     for item in items:
         if item.price < 0 and folded:
             log.info(
-                "📉 Folding discount '%s' ($%.2f) into parent item '%s'",
+                "Folding discount '%s' ($%.2f) into parent item '%s'",
                 item.item, item.price, folded[-1].item,
             )
             folded[-1].price += item.price
@@ -74,7 +74,7 @@ def fuzzy_deduplicate(
         for seen in unique:
             seen_name = seen.item.strip().lower()
             if item.price == seen.price and fuzz.ratio(name, seen_name) >= name_threshold:
-                log.info("  🔁 Dropped duplicate: '%s' @ $%.2f", item.item, item.price)
+                log.info("Dropped duplicate: '%s' @ $%.2f", item.item, item.price)
                 is_dup = True
                 break
         if not is_dup:
@@ -82,9 +82,9 @@ def fuzzy_deduplicate(
 
     removed = len(items) - len(unique)
     if removed:
-        log.info("🔁 Removed %d duplicate(s). %d unique item(s) remain.", removed, len(unique))
+        log.info("Removed %d duplicate(s). %d unique item(s) remain.", removed, len(unique))
     else:
-        log.info("🔁 No duplicates found.")
+        log.info("No duplicates found.")
 
     return unique
 
@@ -94,17 +94,21 @@ def fuzzy_deduplicate(
 def validate_against_receipt_totals(
     items: list[ReceiptItem],
     totals: ReceiptTotals,
+    discount_count: int = 0,
 ) -> list[str]:
     """
     Cross-check parsed items against the totals printed on the receipt.
     Returns a list of warning strings for any mismatches.
+
+    `discount_count` must be measured BEFORE fold_discounts_into_parents runs —
+    folding merges discount line items into their parents and removes them from
+    the list, so counting negative-priced items here would always read ~0.
     """
     warnings: list[str] = []
 
     if totals.items_sold is not None:
         # Don't count discount lines — receipts typically exclude them from the count
         actual_count = sum(item.quantity for item in items if item.price >= 0)
-        discount_count = sum(1 for item in items if item.price < 0)
 
         if actual_count != totals.items_sold:
             msg = (
@@ -112,10 +116,10 @@ def validate_against_receipt_totals(
                 f"but we parsed {actual_count} (excluding {discount_count} discount(s))"
             )
             warnings.append(msg)
-            log.warning("⚠️  %s", msg)
+            log.warning("%s", msg)
         else:
             log.info(
-                "✅ Item count matches: %d (+ %d discount lines)",
+                "Item count matches: %d (+ %d discount lines)",
                 actual_count, discount_count,
             )
 
@@ -129,9 +133,9 @@ def validate_against_receipt_totals(
                 f"but parsed items sum to ${actual_subtotal:.2f} (off by ${diff:.2f})"
             )
             warnings.append(msg)
-            log.warning("⚠️  %s", msg)
+            log.warning("%s", msg)
         else:
-            log.info("✅ Subtotal matches: $%.2f", actual_subtotal)
+            log.info("Subtotal matches: $%.2f", actual_subtotal)
 
     return warnings
 

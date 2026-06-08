@@ -64,7 +64,7 @@ async def upload_receipts(
     """
     Accept receipt image uploads, save them, and queue background processing.
     """
-    log.info("📥 Received %d file(s): %s", len(files), [f.filename for f in files])
+    log.info("Received %d file(s): %s", len(files), [f.filename for f in files])
 
     output_dir = settings.storage_dir if settings.store_images else "/tmp"
     saved_paths: list[str] = []
@@ -84,11 +84,11 @@ async def upload_receipts(
             image_paths = pdf_to_images(dest, output_dir)
             saved_paths.extend(image_paths)
             os.remove(dest)  # the PDF itself is no longer needed
-            log.info("📄 Expanded PDF '%s' into %d image(s)", file.filename, len(image_paths))
+            log.info("Expanded PDF '%s' into %d image(s)", file.filename, len(image_paths))
         else:
             saved_paths.append(dest)
 
-    log.info("💾 Saved %d file(s). Queuing background processing...", len(saved_paths))
+    log.info("Saved %d file(s). Queuing background processing...", len(saved_paths))
     background_tasks.add_task(process_receipts, saved_paths)
 
     return {

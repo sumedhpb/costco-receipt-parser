@@ -46,14 +46,14 @@ def web_search_item(item_name: str) -> str:
     Returns an empty string if search fails.
     """
     try:
-        log.info("  🔎 Searching DuckDuckGo for: '%s'", item_name)
+        log.info("Searching DuckDuckGo for: '%s'", item_name)
         with DDGS() as ddgs:
             results = list(ddgs.text(f"{item_name} product what is it", max_results=3))
         if results:
             snippets = [r.get("body", "") for r in results if r.get("body")]
             return " | ".join(snippets[:3])
     except Exception as e:
-        log.warning("  ⚠️  DuckDuckGo search failed for '%s': %s", item_name, e)
+        log.warning("DuckDuckGo search failed for '%s': %s", item_name, e)
     return ""
 
 
@@ -71,21 +71,21 @@ async def resolve_unknown_items(items: list[ReceiptItem]) -> list[ReceiptItem]:
         if item.category == "others" and item.item == item.raw_name:
             if not _is_searchable(item.item):
                 log.info(
-                    "🔒 Skipping web search for '%s' — looks like a code or ID, not a product name",
+                    "Skipping web search for '%s' — looks like a code or ID, not a product name",
                     item.item,
                 )
                 resolved.append(item)
                 continue
 
-            log.info("❓ Unresolved item: '%s' — searching the web...", item.item)
+            log.info("Unresolved item: '%s' — searching the web...", item.item)
             context = web_search_item(item.item)
             if context:
                 category = await categorize_with_context(item.item, context)
-                log.info("  ✅ Resolved '%s' → %s", item.item, category)
+                log.info("Resolved '%s' → %s", item.item, category)
                 item.category = category
             else:
                 log.warning(
-                    "  ⚠️  No search results for '%s', keeping as 'others'",
+                    "No search results for '%s', keeping as 'others'",
                     item.item,
                 )
         resolved.append(item)

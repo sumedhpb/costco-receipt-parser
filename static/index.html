@@ -46,11 +46,6 @@
       margin-bottom: 32px;
       animation: fadeDown 0.5s ease;
     }
-    .header .icon {
-      font-size: 48px;
-      display: block;
-      margin-bottom: 12px;
-    }
     .header h1 {
       font-size: 26px;
       font-weight: 700;
@@ -272,7 +267,6 @@
 <body>
 
   <div class="header">
-    <span class="icon">🧾</span>
     <h1>Receipt Parser</h1>
     <p>Upload photos or PDFs of your receipts — we'll handle the rest.</p>
   </div>
@@ -312,10 +306,10 @@
       <span>Uploading &amp; processing — you'll get a Slack message when done.</span>
     </div>
     <div class="status" id="status-success">
-      ✅ <span>Receipts sent! Check Slack for your expense summary.</span>
+      <span>Receipts sent! Check Slack for your expense summary.</span>
     </div>
     <div class="status" id="status-error">
-      ❌ <span id="error-msg">Something went wrong. Please try again.</span>
+      <span id="error-msg">Something went wrong. Please try again.</span>
     </div>
   </div>
 

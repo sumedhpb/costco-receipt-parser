@@ -39,38 +39,36 @@ async def process_receipts(file_paths: list[str]) -> None:
 
     Orchestrates OCR → Reasoning → Post-processing → Slack notification.
     """
-    log.info("═" * 60)
-    log.info("🧾 Starting receipt processing (%d image(s))", len(file_paths))
-    log.info("═" * 60)
+    log.info("Starting receipt processing (%d image(s))", len(file_paths))
 
     errors: list[str] = []
     warnings: list[str] = []
     enriched_items: list[ReceiptItem] = []
 
     # ── Encode images ─────────────────────────────────────────────────────
-    log.info("📷 Encoding %d image(s) to base64...", len(file_paths))
+    log.info("Encoding %d image(s) to base64...", len(file_paths))
     images_b64 = [encode_image_to_base64(p) for p in file_paths]
-    log.info("📷 Encoding complete")
+    log.info("Encoding complete")
 
     # ── Stage 1: OCR Extraction ───────────────────────────────────────────
     ocr_result = None
     for attempt in range(settings.max_retries):
         try:
             if attempt > 0:
-                log.warning("🔄 [OCR] Retry attempt %d/%d...", attempt + 1, settings.max_retries)
+                log.warning("[OCR] Retry attempt %d/%d...", attempt + 1, settings.max_retries)
             ocr_result = await ocr_extract(images_b64)
             break
         except (ValueError, json.JSONDecodeError) as ve:
-            log.error("❌ [OCR] Parsing failed (attempt %d): %s", attempt + 1, ve)
+            log.error("[OCR] Parsing failed (attempt %d): %s", attempt + 1, ve)
             if attempt == settings.max_retries - 1:
                 errors.append(f"OCR failed after {settings.max_retries} attempts: {ve}")
         except Exception as e:
-            log.error("❌ [OCR] Unexpected error (attempt %d): %s", attempt + 1, e)
+            log.error("[OCR] Unexpected error (attempt %d): %s", attempt + 1, e)
             if attempt == settings.max_retries - 1:
                 errors.append(f"OCR failed after {settings.max_retries} attempts: {e}")
 
     if not ocr_result or not ocr_result.items:
-        log.warning("⚠️  No items extracted from receipt. Sending failure notification.")
+        log.warning("No items extracted from receipt. Sending failure notification.")
         if not errors:
             errors.append("OCR model failed to extract any items after multiple attempts.")
         await send_to_slack(
@@ -79,29 +77,29 @@ async def process_receipts(file_paths: list[str]) -> None:
         _cleanup_files(file_paths)
         return
 
-    log.info("✅ [OCR] Extracted %d raw item(s)", len(ocr_result.items))
+    log.info("[OCR] Extracted %d raw item(s)", len(ocr_result.items))
 
     # ── Stage 2: Reasoning & Categorization ───────────────────────────────
     for attempt in range(settings.max_retries):
         try:
             if attempt > 0:
                 log.warning(
-                    "🔄 [Reasoning] Retry attempt %d/%d...",
+                    "[Reasoning] Retry attempt %d/%d...",
                     attempt + 1, settings.max_retries,
                 )
             enriched_items = await categorize_items(ocr_result.items)
             break
         except (ValueError, json.JSONDecodeError) as ve:
-            log.error("❌ [Reasoning] Parsing failed (attempt %d): %s", attempt + 1, ve)
+            log.error("[Reasoning] Parsing failed (attempt %d): %s", attempt + 1, ve)
             if attempt == settings.max_retries - 1:
                 errors.append(f"Reasoning failed after {settings.max_retries} attempts: {ve}")
         except Exception as e:
-            log.error("❌ [Reasoning] Unexpected error (attempt %d): %s", attempt + 1, e)
+            log.error("[Reasoning] Unexpected error (attempt %d): %s", attempt + 1, e)
             if attempt == settings.max_retries - 1:
                 errors.append(f"Reasoning failed after {settings.max_retries} attempts: {e}")
 
     if not enriched_items:
-        log.warning("⚠️  Reasoning stage failed. Sending failure notification.")
+        log.warning("Reasoning stage failed. Sending failure notification.")
         if not errors:
             errors.append("Reasoning model failed to categorize items after multiple attempts.")
         await send_to_slack(
@@ -111,26 +109,31 @@ async def process_receipts(file_paths: list[str]) -> None:
         return
 
     # ── Post-Processing ───────────────────────────────────────────────────
-    log.info("🔧 Running post-processing...")
+    log.info("Running post-processing...")
 
     # Enforce negative prices for discount items
     enriched_items = enforce_discount_prices(enriched_items)
+
+    # Count discount lines before folding consumes them — fold_discounts_into_parents
+    # merges them into their parent items and removes them from the list, so counting
+    # negative-priced items after folding would always read ~0.
+    discount_count = sum(1 for item in enriched_items if item.price < 0)
 
     # Fold discounts directly into their preceding parent items
     enriched_items = fold_discounts_into_parents(enriched_items)
 
     # Fuzzy deduplication
-    log.info("🔁 Running fuzzy deduplication...")
+    log.info("Running fuzzy deduplication...")
     enriched_items = fuzzy_deduplicate(enriched_items)
 
     # Validate against receipt-printed totals
     if ocr_result.receipt_totals:
-        log.info("🔍 Validating against receipt totals...")
+        log.info("Validating against receipt totals...")
         warnings = validate_against_receipt_totals(
-            enriched_items, ocr_result.receipt_totals,
+            enriched_items, ocr_result.receipt_totals, discount_count=discount_count,
         )
     else:
-        log.info("🔍 No receipt totals found, skipping validation.")
+        log.info("No receipt totals found, skipping validation.")
 
     # Web search fallback for unresolved items
     unknown_count = sum(
@@ -138,24 +141,23 @@ async def process_receipts(file_paths: list[str]) -> None:
         if i.category == "others" and i.item == i.raw_name
     )
     if unknown_count:
-        log.info("❓ %d unresolved item(s) — resolving via web search...", unknown_count)
+        log.info("%d unresolved item(s) — resolving via web search...", unknown_count)
         enriched_items = await resolve_unknown_items(enriched_items)
 
     # ── Compute Summary & Notify ──────────────────────────────────────────
     summary = compute_summary(enriched_items)
     log.info(
-        "📊 Summary: Groceries=$%.2f | Household=$%.2f | Others=$%.2f | Total=$%.2f",
+        "Summary: Groceries=$%.2f | Household=$%.2f | Others=$%.2f | Total=$%.2f",
         summary["groceries"], summary["household"], summary["others"],
         sum(summary.values()),
     )
 
-    log.info("📨 Sending results to Slack...")
+    log.info("Sending results to Slack...")
     await send_to_slack(summary, enriched_items, errors, warnings)
 
     # ── Cleanup ───────────────────────────────────────────────────────────
     _cleanup_files(file_paths)
-    log.info("✅ Done!")
-    log.info("═" * 60)
+    log.info("Done")
 
 
 def _cleanup_files(file_paths: list[str]) -> None:

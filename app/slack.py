@@ -15,9 +15,9 @@ from app.models import ReceiptItem
 log = logging.getLogger("receipt_parser")
 
 CATEGORY_LABELS = {
-    "groceries": "🛒 Groceries",
-    "household": "🧹 Household (Non-Grocery)",
-    "others": "📦 Others",
+    "groceries": "Groceries",
+    "household": "Household (Non-Grocery)",
+    "others": "Others",
 }
 
 
@@ -52,7 +52,7 @@ async def send_to_slack(
     blocks: list[dict] = [
         {
             "type": "header",
-            "text": {"type": "plain_text", "text": "🧾 Receipt Processing Summary"},
+            "text": {"type": "plain_text", "text": "Receipt Processing Summary"},
         },
     ]
 
@@ -84,7 +84,7 @@ async def send_to_slack(
         "type": "section",
         "text": {
             "type": "mrkdwn",
-            "text": f"*💰 Grand Total: ${grand_total:.2f}*  |  *Items: {total_items}*",
+            "text": f"*Grand Total: ${grand_total:.2f}*  |  *Items: {total_items}*",
         },
     })
 
@@ -93,7 +93,7 @@ async def send_to_slack(
             "type": "section",
             "text": {
                 "type": "mrkdwn",
-                "text": "🔍 *Validation warnings:*\n" + "\n".join(f"• {w}" for w in warnings),
+                "text": "*Validation warnings:*\n" + "\n".join(f"• {w}" for w in warnings),
             },
         })
 
@@ -102,7 +102,7 @@ async def send_to_slack(
             "type": "section",
             "text": {
                 "type": "mrkdwn",
-                "text": "⚠️ *Errors encountered:*\n" + "\n".join(f"• {e}" for e in errors),
+                "text": "*Errors encountered:*\n" + "\n".join(f"• {e}" for e in errors),
             },
         })
 
@@ -111,11 +111,11 @@ async def send_to_slack(
         try:
             resp = await client.post(settings.slack_webhook_url, json={"blocks": blocks})
             resp.raise_for_status()
-            log.info("📨 Slack message sent successfully")
+            log.info("Slack message sent successfully")
         except httpx.HTTPStatusError as e:
-            log.error("❌ Failed to send to Slack: HTTP %d", e.response.status_code)
+            log.error("Failed to send to Slack: HTTP %d", e.response.status_code)
         except Exception as e:
-            log.error("❌ Failed to send to Slack: %s", type(e).__name__)
+            log.error("Failed to send to Slack: %s", type(e).__name__)
 
 
 

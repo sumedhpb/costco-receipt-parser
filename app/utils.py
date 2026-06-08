@@ -17,12 +17,15 @@ def encode_image_to_base64(file_path: str) -> str:
         return base64.b64encode(f.read()).decode("utf-8")
 
 
-def pdf_to_images(pdf_path: str, output_dir: str, dpi: int = 150) -> list[str]:
+def pdf_to_images(pdf_path: str, output_dir: str, dpi: int = 300) -> list[str]:
     """
     Render each page of a PDF as a PNG and return the list of saved paths.
 
-    DPI of 150 gives ~1240×1754px for an A4 page — enough for the OCR model
-    to read receipt text clearly without producing oversized files.
+    Receipts pack small print (e.g. per-item discount lines) far denser than
+    typical documents — 150 DPI was blurring that text past the OCR model's
+    ability to read it (it could read the same text fine from a higher-res
+    screenshot). 300 DPI roughly doubles linear resolution (~2480×3508px for
+    an A4 page) so that small print stays legible.
     """
     doc = fitz.open(pdf_path)
     mat = fitz.Matrix(dpi / 72, dpi / 72)  # 72 dpi is PDF's internal unit
@@ -34,10 +37,10 @@ def pdf_to_images(pdf_path: str, output_dir: str, dpi: int = 150) -> list[str]:
         out_path = os.path.join(output_dir, f"{base_name}_page{page_num}.png")
         pix.save(out_path)
         image_paths.append(out_path)
-        log.info("📄 [PDF] Rendered page %d → %s", page_num + 1, out_path)
+        log.info("[PDF] Rendered page %d → %s", page_num + 1, out_path)
 
     doc.close()
-    log.info("📄 [PDF] Converted %d page(s) from %s", len(image_paths), pdf_path)
+    log.info("[PDF] Converted %d page(s) from %s", len(image_paths), pdf_path)
     return image_paths
 
 

@@ -30,10 +30,45 @@ Do NOT reorder, sort, or group items in any way. Discount lines (e.g. "/2727590"
 in the position they physically appear on the receipt — they are often printed immediately after
 the item they discount, so they must stay in that position in your output.
 
+CRITICAL — DO NOT MISS DISCOUNT LINES: Receipts frequently print an "Instant Savings" or
+item-specific discount as its own SEPARATE line directly below or after the item it applies to.
+These lines are easy to overlook because they often use smaller print, a bare item/promo number that start with a
+slash(e.g. "/2727590"), or text like "INSTANT SAVINGS", "TPD", or "TPD/xxxxxx". Scan EVERY line on the
+receipt — including ones that look like secondary text or codes — and include EACH ONE as its own
+item with a NEGATIVE price. If you skip a discount line, the receipt total will not match, so
+double-check the area immediately below every item for a smaller discount line before moving on.
+
+DEFAULT TO POSITIVE — be conservative about negatives: A price is NEGATIVE only when you can
+see an actual minus sign or trailing dash printed immediately next to THAT SPECIFIC price
+(e.g. "5.00-", "-5.00"), or the line is unmistakably a discount/coupon/instant-savings line per
+the rules above. Every normal purchase — produce, meat, dairy, packaged goods, clothing,
+electronics, etc. — has a POSITIVE price. Do NOT mark a price negative just because an item's
+name sounds unusual or you're primed to look for discounts — only do it when you can actually
+see the minus sign.
+
+SOME RECEIPTS PRINT EACH ITEM AS A REPEATING GROUP OF SEPARATE LINES rather than one line per
+item, e.g.:
+  E              <- department/category code: a SINGLE letter, IGNORE — never use as "item"
+  1594072        <- item number: a bare digit string, IGNORE — never use as "item" or "price"
+  A2YOGURT       <- ★ THE PRODUCT NAME — this is what "item" must be set to ★
+  19.18 N        <- ★ THE PRICE (+ trailing tax code) — this is what "price" comes from ★
+When you see this 4-line repeating pattern, treat each group as ONE item. The "item" field
+MUST be the line that spells out an actual product name — typically several letters/digits
+forming a recognizable product string (e.g. "A2YOGURT", "VINE TOMATO", "HEAVY WHIP"). It must
+NEVER be the lone single-letter department code (e.g. "E") and NEVER the standalone item-number
+digit string (e.g. "1594072") — completely skip those two lines; they are not the item's name
+and must not appear in your "item" output. Likewise "price" comes only from the price line, not
+from the item-number line.
+
 For each item, output:
 - "item": the EXACT text as printed on the receipt. Do NOT interpret, decode, or expand abbreviations. Copy verbatim.
 - "quantity": number of items purchased (default to 1 if not explicitly shown)
-- "price": the numeric price (no currency symbol). Use a NEGATIVE number for discounts or coupons. WARNING: Costco receipts often denote discounts with a trailing minus sign (e.g., "5.00-") or list them just as an item number under the main item. You MUST output these as negative numbers (e.g. -5.00).
+- "price": the numeric price (no currency symbol). Prices are frequently followed by a single
+  uppercase letter printed right after the number with a space (e.g. "19.18 N", "6.39 N") — this
+  is a TAX-STATUS CODE (whether the item is taxable), NOT part of the number and NOT a sign
+  indicator; extract only the numeric portion and ignore the trailing letter entirely. Use a
+  NEGATIVE number for discounts or coupons (see DEFAULT TO POSITIVE rule above for when that
+  applies). WARNING: Costco receipts often denote discounts with a trailing minus sign (e.g., "5.00-") or list them just as an item number under the main item. You MUST output these as negative numbers (e.g. -5.00).
 
 Also extract the receipt-level totals printed on the receipt (usually near the bottom):
 - "items_sold": the total number of items shown on the receipt (e.g. "ITEMS SOLD: 15")
@@ -74,7 +109,7 @@ async def ocr_extract(images_base64: list[str]) -> OCRResult:
     ollama_host = derive_ollama_host(settings.ocr_base_url)
 
     log.info(
-        "📤 [OCR] Sending %d image(s) to %s @ %s",
+        "[OCR] Sending %d image(s) to %s @ %s",
         len(images_base64), settings.ocr_model_name, ollama_host,
     )
 
@@ -93,6 +128,7 @@ async def ocr_extract(images_base64: list[str]) -> OCRResult:
         "options": {
             "num_ctx": 32768,
             "num_predict": 8192,
+            "temperature": 0.1,
         },
     }
 
@@ -109,10 +145,10 @@ async def ocr_extract(images_base64: list[str]) -> OCRResult:
     raw_content = msg.get("content", "")
     thinking = msg.get("thinking")
 
-    log.info("📥 [OCR] Responded in %.1fs", elapsed)
+    log.info("[OCR] Responded in %.1fs", elapsed)
     if thinking:
-        log.info("🧠 [OCR] Thinking content: %d chars (stripped)", len(str(thinking)))
-    log.info("📜 [OCR] Raw response:\n%s", raw_content)
+        log.info("[OCR] Thinking content: %d chars (stripped)", len(str(thinking)))
+    log.info("[OCR] Raw response:\n%s", raw_content)
 
     if not raw_content.strip():
         raise ValueError("OCR model returned an empty response")
@@ -128,7 +164,7 @@ async def ocr_extract(images_base64: list[str]) -> OCRResult:
     if raw_items_data is None:
         for key, val in parsed.items():
             if isinstance(val, list):
-                log.warning("⚠️  [OCR] No 'items' key, using list from '%s'", key)
+                log.warning("[OCR] No 'items' key, using list from '%s'", key)
                 raw_items_data = val
                 break
     if raw_items_data is None:
@@ -147,5 +183,5 @@ async def ocr_extract(images_base64: list[str]) -> OCRResult:
             f"All {len(items)} item(s) have $0.00 price — OCR failed to read the receipt"
         )
 
-    log.info("📋 [OCR] Extracted %d raw item(s)", len(items))
+    log.info("[OCR] Extracted %d raw item(s)", len(items))
     return OCRResult(items=items, receipt_totals=totals)
