@@ -41,6 +41,11 @@ class ReceiptItem(BaseModel):
     quantity: int = Field(default=1)
     price: float = Field(..., description="Price (negative for discounts)")
     category: CategoryType = Field(default="others")
+    needs_lookup: bool = Field(
+        default=False,
+        description="Stage 2 was unsure about this item — flag for web-search enrichment. "
+        "Transient pipeline field; not surfaced to Slack.",
+    )
 
 
 # ── Pipeline output ──────────────────────────────────────────────────────────

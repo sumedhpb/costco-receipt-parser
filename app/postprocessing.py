@@ -6,7 +6,7 @@ and validation against receipt-printed totals.
 """
 
 import logging
-from typing import Any
+import re
 
 from rapidfuzz import fuzz
 
@@ -17,7 +17,15 @@ log = logging.getLogger("receipt_parser")
 
 # ── Discount Enforcement ─────────────────────────────────────────────────────
 
-DISCOUNT_KEYWORDS = {"discount", "coupon", "saving", "savings", "instant", "off"}
+# Discount markers, matched on WORD boundaries. Substring matching is unsafe:
+# bare "off" matches "coffee"/"toffee" and bare "instant" matches "instant
+# coffee"/"instant oatmeal", which would wrongly flip a real grocery to a
+# negative price. "instant" therefore only counts as part of "instant savings".
+_DISCOUNT_PATTERN = re.compile(
+    r"\b(?:discounts?|coupons?|savings?|rebates?|instant\s+savings)\b"
+    r"|%\s*off|\boff\b",
+    re.IGNORECASE,
+)
 
 
 def enforce_discount_prices(items: list[ReceiptItem]) -> list[ReceiptItem]:
@@ -26,8 +34,7 @@ def enforce_discount_prices(items: list[ReceiptItem]) -> list[ReceiptItem]:
     Some models output discount items with positive prices — this flips them.
     """
     for item in items:
-        name_lower = item.item.lower()
-        if item.price > 0 and any(kw in name_lower for kw in DISCOUNT_KEYWORDS):
+        if item.price > 0 and _DISCOUNT_PATTERN.search(item.item):
             log.info(
                 "Flipped positive price to negative for discount: '%s' ($%.2f → $-%.2f)",
                 item.item, item.price, item.price,

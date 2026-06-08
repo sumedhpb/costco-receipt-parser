@@ -110,6 +110,7 @@ IMPORTANT RULES:
 - DISCOUNTS: A discount/coupon usually appears immediately after the item it applies to. If an item looks like a discount (e.g. its name is just a promotional number like "Item 2727590" following a related product, or it says "savings"), you MUST ensure its price is a NEGATIVE number.
 - DISCOUNT CATEGORIES: Discount/coupon line items MUST keep the exact same category as the item they apply to (the item immediately before it) so they group together correctly.
 - Do NOT change the price or quantity for normal items — copy them exactly from the input.
+- NEEDS_LOOKUP: For EACH item, set a boolean "needs_lookup" field. Set it to true ONLY when you do NOT recognize the brand or product, or when you are genuinely unsure which category it belongs to (e.g. an unfamiliar brand name like "Scotch & Soda" or a truncated/cryptic name like "Peppertux" that you cannot confidently decode). Set it to false for ordinary, obviously-recognizable items (bananas, milk, paper towels, etc.). Be conservative — only flag items a quick web search would actually help.
 
 INPUT ITEMS:
 {items_json}
@@ -128,11 +129,13 @@ CRITICAL FORMAT RULES for every item:
   WRONG:   "item": "Quantity: 1, Price: 5.49, Category: Groceries"
 - "quantity" must be a whole number (integer). NEVER put a price value in the quantity field.
 - "price" must always be present as a number. NEVER omit it.
+- "needs_lookup" must be a boolean (true/false) — true only for unrecognized/uncertain items.
 
 {{
   "items": [
-    {{"raw_name": "KS BATH TIS", "item": "Kirkland Signature Bath Tissue", "quantity": 1, "price": 24.99, "category": "household"}},
-    {{"raw_name": "ORG BANANA", "item": "Organic Bananas", "quantity": 1, "price": 1.49, "category": "groceries"}}
+    {{"raw_name": "KS BATH TIS", "item": "Kirkland Signature Bath Tissue", "quantity": 1, "price": 24.99, "category": "household", "needs_lookup": false}},
+    {{"raw_name": "ORG BANANA", "item": "Organic Bananas", "quantity": 1, "price": 1.49, "category": "groceries", "needs_lookup": false}},
+    {{"raw_name": "SCOTCH & SODA", "item": "Scotch & Soda", "quantity": 1, "price": 39.99, "category": "others", "needs_lookup": true}}
   ]
 }}"""
 
@@ -257,6 +260,9 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
                     )
                     item_data["item"] = stripped_name
 
+            # Normalize the uncertainty flag — tolerate missing/string values.
+            item_data["needs_lookup"] = bool(item_data.get("needs_lookup", False))
+
             receipt_item = ReceiptItem(**item_data)
 
             # Restore Stage 1 price/quantity — reasoning models can hallucinate
@@ -332,36 +338,46 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
     return enriched
 
 
-async def categorize_with_context(item_name: str, search_context: str) -> str:
+async def categorize_with_context(item_name: str, search_context: str) -> dict:
     """
-    Given an item name and web search context, asks the reasoning model
-    to categorize it. Used as a fallback for items marked as 'unknown'.
-    Returns one of: groceries, household, others.
+    Given an item name and web search context, asks the reasoning model to both
+    DECODE a full product name and categorize it. Used as a web-search fallback
+    for items Stage 2 flagged as uncertain (needs_lookup).
+
+    Returns a dict {"item": <decoded name>, "category": <one of groceries/
+    household/others>}. On any failure the caller's original values should be kept.
     """
     client = _get_reasoning_client()
-    prompt = f"""An item on a receipt could not be identified. Here is the item name as it appears on the receipt:
+    prompt = f"""An item on a receipt could not be confidently identified. Here is the item name as it appears on the receipt:
 "{item_name}"
 
 Here is additional context from a web search about this item:
 "{search_context}"
 
-Based on this, categorize the item into exactly one of these categories:
-- groceries (food items, beverages, snacks, produce, dairy, meat, etc.)
-- household (household supplies, cleaning products, paper goods, personal care, etc.)
-- others (clothing, electronics, tools, sporting goods, anything else)
+Using the context:
+1. Provide the full, human-readable product name (e.g. "Peppertux Turkish Pistachio Cream"). If the context does not clarify it, keep the original name above.
+2. Categorize it into exactly one of these categories:
+   - groceries (food items, beverages, snacks, produce, dairy, meat, etc.)
+   - household (household supplies, cleaning products, paper goods, personal care, etc.)
+   - others (clothing, electronics, tools, sporting goods, anything else)
 
 Return ONLY a single JSON object like this, no other text:
-{{"category": "groceries"}}"""
+{{"item": "Peppertux Turkish Pistachio Cream", "category": "groceries"}}"""
 
     response = await client.chat.completions.create(
         model=settings.reasoning_model_name,
         messages=[{"role": "user", "content": prompt}],
-        max_tokens=64,
+        max_tokens=128,
         temperature=0.1,
         response_format={"type": "json_object"},
     )
     raw = strip_markdown_fences(response.choices[0].message.content or "")
     parsed = json.loads(raw)
-    cat = parsed.get("category", "others").lower()
-    log.info("Categorized with context → %s", cat)
-    return cat if cat in VALID_CATEGORIES else "others"
+
+    cat = str(parsed.get("category", "others")).lower().strip()
+    if cat not in VALID_CATEGORIES:
+        cat = next((v for v in VALID_CATEGORIES if v in cat), "others")
+
+    decoded = str(parsed.get("item", "")).strip() or item_name
+    log.info("Categorized with context: '%s' → '%s' (%s)", item_name, decoded, cat)
+    return {"item": decoded, "category": cat}

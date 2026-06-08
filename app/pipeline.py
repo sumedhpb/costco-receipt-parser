@@ -13,7 +13,6 @@ Flow:
 import json
 import logging
 import os
-from typing import Any
 
 from app.categorizer import categorize_items
 from app.config import settings
@@ -77,8 +76,6 @@ async def process_receipts(file_paths: list[str]) -> None:
         _cleanup_files(file_paths)
         return
 
-    log.info("[OCR] Extracted %d raw item(s)", len(ocr_result.items))
-
     # ── Stage 2: Reasoning & Categorization ───────────────────────────────
     for attempt in range(settings.max_retries):
         try:
@@ -135,13 +132,10 @@ async def process_receipts(file_paths: list[str]) -> None:
     else:
         log.info("No receipt totals found, skipping validation.")
 
-    # Web search fallback for unresolved items
-    unknown_count = sum(
-        1 for i in enriched_items
-        if i.category == "others" and i.item == i.raw_name
-    )
+    # Web search fallback for items Stage 2 flagged as uncertain
+    unknown_count = sum(1 for i in enriched_items if i.needs_lookup)
     if unknown_count:
-        log.info("%d unresolved item(s) — resolving via web search...", unknown_count)
+        log.info("%d flagged item(s) — resolving via web search...", unknown_count)
         enriched_items = await resolve_unknown_items(enriched_items)
 
     # ── Compute Summary & Notify ──────────────────────────────────────────
