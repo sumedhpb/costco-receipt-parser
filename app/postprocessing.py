@@ -115,7 +115,7 @@ def validate_against_receipt_totals(
 
     if totals.items_sold is not None:
         # Don't count discount lines — receipts typically exclude them from the count
-        actual_count = sum(item.quantity for item in items if item.price >= 0)
+        actual_count = sum(1 for item in items if item.price >= 0)
 
         if actual_count != totals.items_sold:
             msg = (
@@ -131,7 +131,7 @@ def validate_against_receipt_totals(
             )
 
     if totals.subtotal is not None:
-        actual_subtotal = sum(item.price * item.quantity for item in items)
+        actual_subtotal = sum(item.price for item in items)
         diff = abs(actual_subtotal - totals.subtotal)
 
         if diff > 0.02:

@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field
 class RawItem(BaseModel):
     """A single line item as read directly from the receipt (no interpretation)."""
     item: str = Field(..., description="Exact text as printed on the receipt")
-    quantity: int = Field(default=1, description="Number of items purchased")
     price: float = Field(..., description="Numeric price (negative for discounts)")
 
 
@@ -38,7 +37,6 @@ class ReceiptItem(BaseModel):
     """A fully enriched receipt item after reasoning & categorization."""
     item: str = Field(..., description="Decoded full product name")
     raw_name: str = Field(..., description="Original receipt abbreviation")
-    quantity: int = Field(default=1)
     price: float = Field(..., description="Price (negative for discounts)")
     category: CategoryType = Field(default="others")
     needs_lookup: bool = Field(

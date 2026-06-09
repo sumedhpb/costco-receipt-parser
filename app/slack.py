@@ -36,7 +36,7 @@ async def send_to_slack(
     grand_total = sum(summary.values())
 
     # Only count non-discount items for the "Items" counter
-    total_items = sum(item.quantity for item in items if item.price >= 0)
+    total_items = sum(1 for item in items if item.price >= 0)
 
     # Group items by category
     categorized: dict[str, list[ReceiptItem]] = {
@@ -65,10 +65,8 @@ async def send_to_slack(
         # Items are already folded in postprocessing.py, so just use them directly
         for i, item in enumerate(cat_items, 1):
             name = item.item
-            qty = item.quantity
             price = item.price
-            qty_str = f"{qty}x " if qty > 1 else ""
-            lines.append(f"{i}) {qty_str}{name}: ${price:.2f}")
+            lines.append(f"{i}) {name}: ${price:.2f}")
 
         if not cat_items:
             lines.append("_No items_")

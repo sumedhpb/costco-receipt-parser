@@ -62,7 +62,6 @@ from the item-number line.
 
 For each item, output:
 - "item": the EXACT text as printed on the receipt. Do NOT interpret, decode, or expand abbreviations. Copy verbatim.
-- "quantity": number of items purchased (default to 1 if not explicitly shown)
 - "price": the numeric price (no currency symbol). Prices are frequently followed by a single
   uppercase letter printed right after the number with a space (e.g. "19.18 N", "6.39 N") — this
   is a TAX-STATUS CODE (whether the item is taxable), NOT part of the number and NOT a sign
@@ -88,9 +87,9 @@ Return ONLY a raw JSON object. No markdown, no explanation.
 Example:
 {
   "items": [
-    {"item": "KS BATH TIS", "quantity": 1, "price": 24.99},
-    {"item": "ORG BANANA", "quantity": 1, "price": 1.49},
-    {"item": "INST SAVINGS", "quantity": 1, "price": -3.00}
+    {"item": "KS BATH TIS", "price": 24.99},
+    {"item": "ORG BANANA", "price": 1.49},
+    {"item": "INST SAVINGS", "price": -3.00}
   ],
   "receipt_totals": {
     "items_sold": 15,

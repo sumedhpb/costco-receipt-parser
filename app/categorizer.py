@@ -109,7 +109,7 @@ IMPORTANT RULES:
 - ORDER: Output ALL items in the EXACT SAME ORDER as the input list. Do NOT reorder, group, or reorganize items for any reason. The positional order is critical for discount attribution.
 - DISCOUNTS: A discount/coupon usually appears immediately after the item it applies to. If an item looks like a discount (e.g. its name is just a promotional number like "Item 2727590" following a related product, or it says "savings"), you MUST ensure its price is a NEGATIVE number.
 - DISCOUNT CATEGORIES: Discount/coupon line items MUST keep the exact same category as the item they apply to (the item immediately before it) so they group together correctly.
-- Do NOT change the price or quantity for normal items — copy them exactly from the input.
+- Do NOT change the price for normal items — copy it exactly from the input.
 - NEEDS_LOOKUP: For EACH item, set a boolean "needs_lookup" field. Set it to true ONLY when you do NOT recognize the brand or product, or when you are genuinely unsure which category it belongs to (e.g. an unfamiliar brand name like "Scotch & Soda" or a truncated/cryptic name like "Peppertux" that you cannot confidently decode). Set it to false for ordinary, obviously-recognizable items (bananas, milk, paper towels, etc.). Be conservative — only flag items a quick web search would actually help.
 
 INPUT ITEMS:
@@ -126,16 +126,15 @@ CRITICAL FORMAT RULES for every item:
   WRONG:   "raw_name": "item own name"
 - "item" must be a real, human-readable decoded product name — never a description of the data itself.
   CORRECT: "item": "Russet Potatoes"
-  WRONG:   "item": "Quantity: 1, Price: 5.49, Category: Groceries"
-- "quantity" must be a whole number (integer). NEVER put a price value in the quantity field.
+  WRONG:   "item": "Price: 5.49, Category: Groceries"
 - "price" must always be present as a number. NEVER omit it.
 - "needs_lookup" must be a boolean (true/false) — true only for unrecognized/uncertain items.
 
 {{
   "items": [
-    {{"raw_name": "KS BATH TIS", "item": "Kirkland Signature Bath Tissue", "quantity": 1, "price": 24.99, "category": "household", "needs_lookup": false}},
-    {{"raw_name": "ORG BANANA", "item": "Organic Bananas", "quantity": 1, "price": 1.49, "category": "groceries", "needs_lookup": false}},
-    {{"raw_name": "SCOTCH & SODA", "item": "Scotch & Soda", "quantity": 1, "price": 39.99, "category": "others", "needs_lookup": true}}
+    {{"raw_name": "KS BATH TIS", "item": "Kirkland Signature Bath Tissue", "price": 24.99, "category": "household", "needs_lookup": false}},
+    {{"raw_name": "ORG BANANA", "item": "Organic Bananas", "price": 1.49, "category": "groceries", "needs_lookup": false}},
+    {{"raw_name": "SCOTCH & SODA", "item": "Scotch & Soda", "price": 39.99, "category": "others", "needs_lookup": true}}
   ]
 }}"""
 
@@ -160,7 +159,7 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
         len(raw_items), settings.reasoning_model_name,
     )
 
-    # Each item's JSON entry (raw_name + decoded item + quantity + price +
+    # Each item's JSON entry (raw_name + decoded item + price +
     # category, with formatting) needs meaningfully more budget than a flat
     # constant accounts for once the receipt grows past ~10 items. A static
     # 4096 silently truncated 14-item responses mid-array.
@@ -206,7 +205,7 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
     if items_data is None:
         raise ValueError(f"No items in reasoning response. Keys: {list(parsed.keys())}")
 
-    # Build a lookup of Stage 1 prices/quantities keyed by raw item text.
+    # Build a lookup of Stage 1 prices keyed by raw item text.
     # Stage 1 (OCR) is the authoritative source — Stage 2 must not alter prices.
     stage1_lookup: dict[str, RawItem] = {item.item: item for item in raw_items}
 
@@ -265,7 +264,7 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
 
             receipt_item = ReceiptItem(**item_data)
 
-            # Restore Stage 1 price/quantity — reasoning models can hallucinate
+            # Restore Stage 1 price — reasoning models can hallucinate
             # numbers (including the sign), so Stage 1 wins unconditionally.
             # Legitimate sign corrections (e.g. Costco trailing-minus prices that
             # OCR reads as positive) are handled downstream by
@@ -279,12 +278,6 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
                         receipt_item.raw_name, receipt_item.price, original.price,
                     )
                     receipt_item.price = original.price
-                if receipt_item.quantity != original.quantity:
-                    log.warning(
-                        "[Reasoning] Quantity drift for '%s': Stage2=%d → restored Stage1=%d",
-                        receipt_item.raw_name, receipt_item.quantity, original.quantity,
-                    )
-                    receipt_item.quantity = original.quantity
 
             enriched.append(receipt_item)
         except Exception as e:
@@ -292,7 +285,7 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
             raw_name = str(item_data.get("raw_name", item_data.get("item", "")))
             original = stage1_lookup.get(raw_name)
             # Recover category from Stage 2's response — don't lose it just because
-            # another field (e.g. quantity/price swap) failed validation.
+            # another field (e.g. a malformed price) failed validation.
             # Also handles malformed values like "category: groceries".
             recovered_cat = str(item_data.get("category", "others")).lower().strip()
             if recovered_cat not in VALID_CATEGORIES:
@@ -300,7 +293,6 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
             enriched.append(ReceiptItem(
                 item=str(item_data.get("item", f"Unknown Item {i + 1}")),
                 raw_name=raw_name,
-                quantity=original.quantity if original else 1,
                 price=original.price if original else float(item_data.get("price", 0)),
                 category=recovered_cat,
             ))
