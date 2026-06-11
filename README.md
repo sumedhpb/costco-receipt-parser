@@ -1,6 +1,6 @@
 # Receipt Parser & Categorizer
 
-Accepts Costco receipt images, processes them using a **self-hosted AI pipeline (self-hosted Vision model for OCR + self hosted Reasoning model for categorization)**, and sends an expense summary to a Slack webhook categorized into:
+Accepts Costco receipt images, processes them using a **self-hosted AI pipeline (self-hosted Vision Language model for OCR + self hosted Reasoning model for categorization)**, and sends an expense summary to a Slack webhook categorized into:
 - Groceries
 - Household (Non-Grocery)
 - Others
@@ -48,70 +48,89 @@ Upload one or more images of a single Costco receipt at http://your-ip:8000
 # Example of response on slack
 ```
 Receipt Processing Summary
- Groceries: $45.14
-1) Protein Wrap: $9.49
-2) Red Onions: $4.79
-3) Certified Fresh Organic Blueberries: $10.49
-4) Organic Spinach: $4.39
-5) Biena Edamame: $15.98
 
-Household (Non-Grocery): $0.00
-No items
+Groceries: $117.33
+1) Kirkland Signature Cookie Tin: $19.99
+2) Griesson Hazelnut Crème Biscuits: $13.49
+3) Kelsen Danish Butter Cookies: $18.99
+4) Honey Roasted Nuts: $14.89
+5) Chicken Nuggets 52oz: $35.98
+6) Kirkland Signature Praline: $13.99
 
-Others: $9.99
-1) Cool Tee (32D): $9.99
-
-Grand Total: $55.13  |  Items: 6
+Household (Non-Grocery): $9.99
+1) 3M Scissors: $9.99Others: $19.94
+1) Gap Oxford Top: $19.94Grand Total: $147.26  |  Items: 8
 
 Validation warnings:
-• Item count mismatch: receipt says 7 items, but we parsed 6 (excluding 0 discount(s))
+• Item count mismatch: receipt says 10 items, but we parsed 8 (excluding 0 discount(s))
 ```
 
 ## Example of a log
 ```
-receipt_parser  | 2026-06-06 00:00:13 [INFO] 📜 [OCR] Raw response:
-receipt_parser  | {
-receipt_parser  |   "items": [
-receipt_parser  |     {"item": "1364264 32D COOL TEE", "quantity": 1, "price": 12.99},
-receipt_parser  |     {"item": "376304 /COOL TEE", "quantity": 1, "price": 3.00},
-receipt_parser  |     {"item": "E 1849049 PROTEIN WRAP", "quantity": 1, "price": 9.49},
-receipt_parser  |     {"item": "E 9218 RED ONIONS", "quantity": 1, "price": 4.79},
-receipt_parser  |     {"item": "E 1519778 CF ORG BLBRY", "quantity": 1, "price": 13.99},
-receipt_parser  |     {"item": "378405 /1519778", "quantity": 1, "price": 3.50},
-receipt_parser  |     {"item": "E 96716 ORG SPINACH", "quantity": 1, "price": 4.39},
-receipt_parser  |     {"item": "E 1898148 BIENA EDMAME", "quantity": 1, "price": 15.98}
-receipt_parser  |   ],
-receipt_parser  |   "receipt_totals": {
-receipt_parser  |     "items_sold": 7,
-receipt_parser  |     "subtotal": 55.13
-receipt_parser  |   }
-receipt_parser  | }
-receipt_parser  | 2026-06-06 00:00:13 [INFO] 📋 [OCR] Extracted 8 raw item(s)
-receipt_parser  | 2026-06-06 00:00:13 [INFO] ✅ [OCR] Extracted 8 raw item(s)
-receipt_parser  | 2026-06-06 00:00:13 [INFO] 🧠 [Reasoning] Sending 8 item(s) to gemma4:31b for categorization...
-receipt_parser  | 2026-06-06 00:01:55 [INFO] HTTP Request: POST http://<redacted>:11434/v1/chat/completions "HTTP/1.1 200 OK"
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 📜 [Reasoning] Raw response:
-receipt_parser  | {"items": [
-receipt_parser  |     {"raw_name": "1364264 32D COOL TEE", "item": "Cool Tee (32D)", "quantity": 1, "price": 12.99, "category": "others"},
-receipt_parser  |     {"raw_name": "376304 /COOL TEE", "item": "Cool Tee Discount", "quantity": 1, "price": 3.0, "category": "others"},
-receipt_parser  |     {"raw_name": "E 1849049 PROTEIN WRAP", "item": "Protein Wrap", "quantity": 1, "price": 9.49, "category": "groceries"},
-receipt_parser  |     {"raw_name": "E 9218 RED ONIONS", "item": "Red Onions", "quantity": 1, "price": 4.79, "category": "groceries"},
-receipt_parser  |     {"raw_name": "E 1519778 CF ORG BLBRY", "item": "Certified Fresh Organic Blueberries", "quantity": 1, "price": 13.99, "category": "groceries"},
-receipt_parser  |     {"raw_name": "378405 /1519778", "item": "Certified Fresh Organic Blueberries Discount", "quantity": 1, "price": 3.5, "category": "groceries"},
-receipt_parser  |     {"raw_name": "E 96716 ORG SPINACH", "item": "Organic Spinach", "quantity": 1, "price": 4.39, "category": "groceries"},
-receipt_parser  |     {"raw_name": "E 1898148 BIENA EDMAME", "item": "Biena Edamame", "quantity": 1, "price": 15.98, "category": "groceries"}
-receipt_parser  | ]}
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 🧠 [Reasoning] Categorized 8 item(s)
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 🔧 Running post-processing...
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 📉 Flipped positive price to negative for discount: 'Cool Tee Discount' ($3.00 → $-3.00)
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 📉 Flipped positive price to negative for discount: 'Certified Fresh Organic Blueberries Discount' ($3.50 → $-3.50)
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 📉 Folding discount 'Cool Tee Discount' ($-3.00) into parent item 'Cool Tee (32D)'
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 📉 Folding discount 'Certified Fresh Organic Blueberries Discount' ($-3.50) into parent item 'Certified Fresh Organic Blueberries'
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 🔁 Running fuzzy deduplication...
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 🔁 No duplicates found.
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 🔍 Validating against receipt totals...
-receipt_parser  | 2026-06-06 00:01:55 [WARNING] ⚠️  Item count mismatch: receipt says 7 items, but we parsed 6 (excluding 0 discount(s))
-receipt_parser  | 2026-06-06 00:01:55 [INFO] ✅ Subtotal matches: $55.13
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 📊 Summary: Groceries=$45.14 | Household=$0.00 | Others=$9.99 | Total=$55.13
-receipt_parser  | 2026-06-06 00:01:55 [INFO] 📨 Sending results to Slack...
+2026-06-10 23:46:17,628 [INFO] Starting receipt processing (2 image(s))
+2026-06-10 23:46:17,629 [INFO] Encoding 2 image(s) to base64...
+2026-06-10 23:46:17,629 [INFO] Encoding complete
+2026-06-10 23:46:17,629 [INFO] [OCR] Sending 2 image(s) to qwen2.5vl:7b @ http://<your_ip>:11434
+2026-06-10 23:46:41,606 [INFO] [OCR] Responded in 24.0s
+2026-06-10 23:46:41,606 [INFO] [OCR] Raw response:
+{
+  "items": [
+    {"item": "KS COOK TIN", "price": 19.99},
+    {"item": "HAZELBISCUIT", "price": 13.49},
+    {"item": "KELSENCOOKIE", "price": 18.99},
+    {"item": "3MSCISSOR", "price": 9.99},
+    {"item": "GAPOXFORDTOP", "price": 19.94},
+    {"item": "HNY RST NUTS", "price": 14.89},
+    {"item": "NUGGETS52OZ", "price": 35.98},
+    {"item": "KS PRALINE", "price": 13.99}
+  ],
+  "receipt_totals": {
+    "items_sold": 10,
+    "subtotal": 147.26
+  }
+}
+2026-06-10 23:46:41,607 [INFO] [OCR] Extracted 8 raw item(s)
+2026-06-10 23:46:41,607 [INFO] [Reasoning] Sending 8 item(s) to llama3.3:70b for categorization...
+2026-06-10 23:47:37,727 [INFO] [Reasoning] Response finished (reason=stop, max_tokens=8192)
+2026-06-10 23:47:37,727 [INFO] [Reasoning] Raw response:
+{
+  "items": [
+    {"raw_name": "KS COOK TIN", "item": "Kirkland Signature Cookie Tin", "price": 19.99, "category": "groceries", "needs_lookup": false},
+    {"raw_name": "HAZELBISCUIT", "item": "Hazel Biscuit", "price": 13.49, "category": "groceries", "needs_lookup": true},
+    {"raw_name": "KELSENCOOKIE", "item": "Kelsen Cookie", "price": 18.99, "category": "groceries", "needs_lookup": true},
+    {"raw_name": "3MSCISSOR", "item": "3M Scissors", "price": 9.99, "category": "household", "needs_lookup": false},
+    {"raw_name": "GAPOXFORDTOP", "item": "Gap Oxford Top", "price": 19.94, "category": "others", "needs_lookup": true},
+    {"raw_name": "HNY RST NUTS", "item": "Honey Roasted Nuts", "price": 14.89, "category": "groceries", "needs_lookup": false},
+    {"raw_name": "NUGGETS52OZ", "item": "Chicken Nuggets 52oz", "price": 35.98, "category": "groceries", "needs_lookup": false},
+    {"raw_name": "KS PRALINE", "item": "Kirkland Signature Praline", "price": 13.99, "category": "groceries", "needs_lookup": false}
+  ]
+}
+2026-06-10 23:47:37,727 [INFO] [Reasoning] Categorized 8 item(s)
+2026-06-10 23:47:37,727 [INFO] Running post-processing...
+2026-06-10 23:47:37,727 [INFO] Running fuzzy deduplication...
+2026-06-10 23:47:37,727 [INFO] No duplicates found.
+2026-06-10 23:47:37,727 [INFO] Validating against receipt totals...
+2026-06-10 23:47:37,727 [WARNING] Item count mismatch: receipt says 10 items, but we parsed 8 (excluding 0 discount(s))
+2026-06-10 23:47:37,727 [INFO] Subtotal matches: $147.26
+2026-06-10 23:47:37,727 [INFO] 3 flagged item(s) — resolving via web search...
+2026-06-10 23:47:37,727 [INFO] Flagged item: 'HAZELBISCUIT' — searching the web...
+2026-06-10 23:47:37,727 [INFO] Web search query: 'HAZELBISCUIT costco' (backends: brave, duckduckgo, google)
+2026-06-10 23:47:38,531 [INFO] Web search context for 'HAZELBISCUIT' (5 result(s)): Get Griesson Hazelnut Crème Biscuits delivered to you in as fast as 1 hour with Costco same-day delivery or curbside pickup. | Nutella Biscuits, 9.7 oz, 4 ct A crunchy golden baked biscuit Filled with Nutella hazelnut spread 20 biscuits per bag ... Costco Business Delivery can only accept orders for this item from retailers holding a Costco Business membership with ... | July 1, 2024 - Laura Lamb, who runs the Costco fan account @costcohotfinds on Instagram, spotted boxes of Nutella Biscuits (140 calories per serving) at her local Costco this week and quickly shared the news with her
+2026-06-10 23:47:44,789 [INFO] Categorized with context: 'HAZELBISCUIT' → 'Griesson Hazelnut Crème Biscuits' (groceries)
+2026-06-10 23:47:44,789 [INFO] Resolved 'HAZELBISCUIT' → 'Griesson Hazelnut Crème Biscuits' (groceries)
+2026-06-10 23:47:44,789 [INFO] Flagged item: 'KELSENCOOKIE' — searching the web...
+2026-06-10 23:47:44,789 [INFO] Web search query: 'KELSENCOOKIE costco' (backends: brave, duckduckgo, google)
+2026-06-10 23:47:45,940 [INFO] Web search context for 'KELSENCOOKIE' (5 result(s)): September 28, 2025 - Costco's 5-pound tins of Kelsen Danish Butter Cookies are back on shelves for the season. Read on to see why the vintage butter cookies and their nostalgic blue tins are so beloved. | December 5, 2021 - Update: Went to Costco today. Bought the same cookies. Opened the tin and the cookies had the same appearance. Can confirm: still taste delicious and the texture is still great. | October 11, 2025 - The second I saw that Costco was selling a giant blue tin of Danish cookies, I felt like I was nine. Kelsen Danish Butter
+2026-06-10 23:47:51,106 [INFO] Categorized with context: 'KELSENCOOKIE' → 'Kelsen Danish Butter Cookies' (groceries)
+2026-06-10 23:47:51,106 [INFO] Resolved 'KELSENCOOKIE' → 'Kelsen Danish Butter Cookies' (groceries)
+2026-06-10 23:47:51,106 [INFO] Flagged item: 'GAPOXFORDTOP' — searching the web...
+2026-06-10 23:47:51,106 [INFO] Web search query: 'GAPOXFORDTOP costco' (backends: brave, duckduckgo, google)
+2026-06-10 23:47:51,769 [INFO] Web search context for 'GAPOXFORDTOP' (5 result(s)): Shop Costco.com for electronics, computers, furniture, outdoor living, appliances, jewelry and more. Enjoy low warehouse prices on name-brands products delivered to your door | Browse the newest women's fashion, including jackets, tops, sweaters & cardigans, sleepwear, dresses, pants, skirts and more! Shop online at Costco.com today. | Shop Costco's Union Gap, WA location for electronics, groceries, small appliances, and more. Find quality brand-name products at warehouse prices. | April 20, 2026 - The secret to a perfect weekend? These new PJs. ☁️✨ I picked up this 2-pack of Gap cotton PJ pants at Costco today for only $15.99. They are
+2026-06-10 23:47:56,670 [INFO] Categorized with context: 'GAPOXFORDTOP' → 'Gap Oxford Top' (others)
+2026-06-10 23:47:56,671 [INFO] Resolved 'GAPOXFORDTOP' → 'Gap Oxford Top' (others)
+2026-06-10 23:47:56,671 [INFO] Summary: Groceries=$117.33 | Household=$9.99 | Others=$19.94 | Total=$147.26
+2026-06-10 23:47:56,671 [INFO] Sending results to Slack...
+2026-06-10 23:47:56,885 [INFO] Slack message sent successfully
+2026-06-10 23:47:56,885 [INFO] Done
+
 ```

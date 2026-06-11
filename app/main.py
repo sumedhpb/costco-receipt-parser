@@ -5,6 +5,7 @@ All business logic lives in the pipeline and stage modules.
 This file is intentionally slim: app creation, static files, and three routes.
 """
 
+import datetime
 import logging
 import os
 import shutil
@@ -89,9 +90,15 @@ async def upload_receipts(
             saved_paths.append(dest)
 
     log.info("Saved %d file(s). Queuing background processing...", len(saved_paths))
-    background_tasks.add_task(process_receipts, saved_paths)
+
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    run_id = f"{timestamp}_{uuid.uuid4().hex[:6]}"
+    log_path = os.path.join(output_dir, f"receipt_run_{run_id}.log")
+
+    background_tasks.add_task(process_receipts, saved_paths, log_path)
 
     return {
         "message": f"Received {len(files)} file(s). Processing in background.",
         "files": saved_paths,
+        "log_file": log_path,
     }

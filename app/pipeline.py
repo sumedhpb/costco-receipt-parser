@@ -32,7 +32,24 @@ from app.utils import encode_image_to_base64
 log = logging.getLogger("receipt_parser")
 
 
-async def process_receipts(file_paths: list[str]) -> None:
+async def process_receipts(file_paths: list[str], log_path: str = None) -> None:
+    """
+    Wrapper for process_receipts to manage the file logger.
+    """
+    file_handler = None
+    if log_path:
+        file_handler = logging.FileHandler(log_path)
+        file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+        log.addHandler(file_handler)
+
+    try:
+        await _process_receipts(file_paths)
+    finally:
+        if file_handler:
+            log.removeHandler(file_handler)
+            file_handler.close()
+
+async def _process_receipts(file_paths: list[str]) -> None:
     """
     End-to-end receipt processing pipeline.
 

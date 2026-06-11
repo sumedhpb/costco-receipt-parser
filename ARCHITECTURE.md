@@ -27,7 +27,7 @@ To achieve optimal results, we use a two-stage pipeline where each model plays t
     - Fold discounts (negative prices for coupons).
     - Fuzzy deduplicate items (using `rapidfuzz`) if the same item is seen across multiple overlapping photos.
     - Cross-check extracted totals against the printed totals from the receipt.
-5. **Fallback Resolution**: Unresolved items (`others` with weird names) use DuckDuckGo web search (`app/search.py`) combined with a fast LLM reasoning call to automatically categorize.
+5. **Fallback Resolution**: Unresolved items (flagged by the reasoning model as uncertain) trigger a web search (`app/search.py` using the `ddgs` library across Google, DuckDuckGo, and Brave) to fetch real-world product context. The context snippet is combined with a fast LLM reasoning call to definitively name and categorize the item.
 6. **Notification**: `app/slack.py` neatly formats the data into Slack Block Kit blocks and sends it to the configured webhook.
 
 ## Data Models (`app/models.py`)
@@ -43,5 +43,5 @@ The application enforces strong typing using **Pydantic** models instead of pass
 - **LLM Clients**: `httpx` (native Ollama) + `openai` (OpenAI-compatible)
 - **Data Validation**: Pydantic
 - **Deduplication**: `rapidfuzz`
-- **Search**: `duckduckgo_search`
+- **Search**: `duckduckgo_search` (Multi-engine aggregator for Google/Brave/DuckDuckGo)
 - **Deployment**: Docker & Docker Compose
