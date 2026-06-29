@@ -62,6 +62,75 @@ def fold_discounts_into_parents(items: list[ReceiptItem]) -> list[ReceiptItem]:
     return folded
 
 
+# ── Subtotal Reconciliation ──────────────────────────────────────────────────
+
+def reconcile_prices(
+    items: list[ReceiptItem],
+    totals: ReceiptTotals,
+    tolerance: float = 0.02,
+) -> tuple[list[ReceiptItem], list[str]]:
+    """
+    Use the printed subtotal as ground truth to detect and repair a single
+    sign error — most importantly the OCR's spurious-negative hallucination on
+    a normal item.
+
+    A wrongly-negated item makes the parsed sum fall *short* of the subtotal by
+    exactly 2×|price|. If flipping exactly one item's sign makes the sum
+    reconcile (within tolerance), we apply that flip. Symmetrically, if the sum
+    *overshoots*, a discount whose minus sign was missed can be flipped negative
+    (only when its name actually looks like a discount).
+
+    Repairs are applied only when they make the math reconcile, so a correct
+    receipt is never altered. Returns (items, warnings).
+    """
+    warnings: list[str] = []
+    if totals.subtotal is None or not items:
+        return items, warnings
+
+    current = sum(i.price for i in items)
+    diff = totals.subtotal - current
+    if abs(diff) <= tolerance:
+        return items, warnings  # already reconciles — leave it alone
+
+    if diff > 0:
+        # We're short — a normal item was likely flipped negative. Flipping it
+        # back to positive adds 2×|price|; find the one that closes the gap.
+        for item in items:
+            if item.price < 0 and abs((current - 2 * item.price) - totals.subtotal) <= tolerance:
+                log.warning(
+                    "Reconciliation: flipped spurious negative '%s' ($%.2f → $%.2f) "
+                    "to match printed subtotal $%.2f",
+                    item.item, item.price, -item.price, totals.subtotal,
+                )
+                item.price = -item.price
+                return items, warnings
+    else:
+        # We overshoot — a discount's minus sign may have been missed. Only
+        # negate items that genuinely look like discounts.
+        for item in items:
+            if (
+                item.price > 0
+                and _DISCOUNT_PATTERN.search(item.item)
+                and abs((current - 2 * item.price) - totals.subtotal) <= tolerance
+            ):
+                log.warning(
+                    "Reconciliation: flipped missed discount '%s' ($%.2f → $-%.2f) "
+                    "to match printed subtotal $%.2f",
+                    item.item, item.price, item.price, totals.subtotal,
+                )
+                item.price = -item.price
+                return items, warnings
+
+    msg = (
+        f"Subtotal does not reconcile: parsed items sum to ${current:.2f}, "
+        f"receipt says ${totals.subtotal:.2f} (off by ${abs(diff):.2f}) — "
+        f"no single-item sign fix resolves it"
+    )
+    warnings.append(msg)
+    log.warning("%s", msg)
+    return items, warnings
+
+
 # ── Fuzzy Deduplication ──────────────────────────────────────────────────────
 
 def fuzzy_deduplicate(

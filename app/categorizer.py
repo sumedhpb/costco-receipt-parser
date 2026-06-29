@@ -1,7 +1,7 @@
 """
-Stage 2: Reasoning & Categorization using a text-only LLM.
+Stage 3: Reasoning & Categorization using a text-only LLM.
 
-Takes raw OCR output (item names + prices) and uses Gemma4 (or similar)
+Takes the parsed items (names + prices) and uses a text LLM (e.g. llama3.3)
 to decode abbreviations and assign categories. This is a TEXT-ONLY call —
 no images are sent, making it fast and reliable.
 """
@@ -36,6 +36,18 @@ def _get_reasoning_client() -> AsyncOpenAI:
         base_url=settings.reasoning_base_url,
         api_key="not-needed",
     )
+
+
+def _coerce_category(value) -> str:
+    """
+    Normalize a model-produced category into a valid bare token. Tolerates
+    malformed values like "category: groceries" by scanning for a valid token,
+    defaulting to "others".
+    """
+    cat = str(value).lower().strip()
+    if cat in VALID_CATEGORIES:
+        return cat
+    return next((v for v in VALID_CATEGORIES if v in cat), "others")
 
 
 CATEGORIZE_PROMPT = """You are a receipt item classifier. Below is a list of items extracted via OCR from a grocery/warehouse store receipt (Costco, Walmart, etc.).
@@ -166,13 +178,19 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
     max_tokens = min(16384, max(8192, len(raw_items) * 450))
 
     client = _get_reasoning_client()
-    response = await client.chat.completions.create(
-        model=settings.reasoning_model_name,
-        messages=[{"role": "user", "content": prompt}],
-        max_tokens=max_tokens,
-        temperature=0.1,
-        response_format={"type": "json_object"},
-    )
+    try:
+        response = await client.chat.completions.create(
+            model=settings.reasoning_model_name,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=max_tokens,
+            temperature=0.1,
+            response_format={"type": "json_object"},
+        )
+    finally:
+        # Close the client within this event loop; otherwise its underlying
+        # httpx.AsyncClient finalizes after the loop is gone (e.g. under
+        # asyncio.run in tests), raising "Event loop is closed".
+        await client.close()
 
     finish_reason = response.choices[0].finish_reason
     log.info("[Reasoning] Response finished (reason=%s, max_tokens=%d)", finish_reason, max_tokens)
@@ -215,14 +233,13 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
         try:
             # Ensure category is valid. Models sometimes output "category: groceries"
             # instead of just "groceries" — scan the string for a valid token first.
-            cat = str(item_data.get("category", "others")).lower().strip()
-            if cat not in VALID_CATEGORIES:
-                cat = next((v for v in VALID_CATEGORIES if v in cat), "others")
-                if cat != "others":
-                    log.warning(
-                        "[Reasoning] Malformed category for item %d — extracted '%s' from '%s'",
-                        i, cat, item_data.get("category"),
-                    )
+            raw_cat = item_data.get("category", "others")
+            cat = _coerce_category(raw_cat)
+            if cat != str(raw_cat).lower().strip() and cat != "others":
+                log.warning(
+                    "[Reasoning] Malformed category for item %d — extracted '%s' from '%s'",
+                    i, cat, raw_cat,
+                )
             item_data["category"] = cat
 
             # Ensure raw_name exists (fall back to item name)
@@ -278,6 +295,8 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
                         receipt_item.raw_name, receipt_item.price, original.price,
                     )
                     receipt_item.price = original.price
+                # Carry the Costco item number through for the web-search fallback.
+                receipt_item.item_code = original.item_code
 
             enriched.append(receipt_item)
         except Exception as e:
@@ -287,13 +306,12 @@ async def categorize_items(raw_items: list[RawItem]) -> list[ReceiptItem]:
             # Recover category from Stage 2's response — don't lose it just because
             # another field (e.g. a malformed price) failed validation.
             # Also handles malformed values like "category: groceries".
-            recovered_cat = str(item_data.get("category", "others")).lower().strip()
-            if recovered_cat not in VALID_CATEGORIES:
-                recovered_cat = next((v for v in VALID_CATEGORIES if v in recovered_cat), "others")
+            recovered_cat = _coerce_category(item_data.get("category", "others"))
             enriched.append(ReceiptItem(
                 item=str(item_data.get("item", f"Unknown Item {i + 1}")),
                 raw_name=raw_name,
                 price=original.price if original else float(item_data.get("price", 0)),
+                item_code=original.item_code if original else None,
                 category=recovered_cat,
             ))
 
@@ -340,14 +358,17 @@ async def categorize_with_context(item_name: str, search_context: str) -> dict:
     household/others>}. On any failure the caller's original values should be kept.
     """
     client = _get_reasoning_client()
-    prompt = f"""An item on a receipt could not be confidently identified. Here is the item name as it appears on the receipt:
+    prompt = f"""A Costco receipt item could not be confidently identified. Here is its cryptic, abbreviated name exactly as printed on the receipt:
 "{item_name}"
 
-Here is additional context from a web search about this item:
+Here is context from a web search for this specific Costco item (search result TITLES and descriptions):
 "{search_context}"
 
 Using the context:
-1. Provide the full, human-readable product name (e.g. "Peppertux Turkish Pistachio Cream"). If the context does not clarify it, keep the original name above.
+1. Identify the SPECIFIC product — full brand + product name — that this receipt abbreviation refers to, drawn from the search context.
+   - Prefer a complete product name that actually APPEARS in the context (the result titles are usually the exact product name).
+   - The receipt abbreviation is heavily truncated; decode it literally (e.g. "FLX" = "Flax", "PNUT BUTR" = "Peanut Butter"). Do NOT default to a famous similarly-named product if the context points to a different brand — e.g. "ROLL-UPS FLX" with context about flax wraps is "Damascus Bakery Flax Roll-Ups", NOT "Fruit Roll-Ups".
+   - Only if the context genuinely does not clarify the product, keep the original receipt name above.
 2. Categorize it into exactly one of these categories:
    - groceries (food items, beverages, snacks, produce, dairy, meat, etc.)
    - household (household supplies, cleaning products, paper goods, personal care, etc.)
@@ -356,19 +377,20 @@ Using the context:
 Return ONLY a single JSON object like this, no other text:
 {{"item": "Peppertux Turkish Pistachio Cream", "category": "groceries"}}"""
 
-    response = await client.chat.completions.create(
-        model=settings.reasoning_model_name,
-        messages=[{"role": "user", "content": prompt}],
-        max_tokens=128,
-        temperature=0.1,
-        response_format={"type": "json_object"},
-    )
+    try:
+        response = await client.chat.completions.create(
+            model=settings.reasoning_model_name,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=128,
+            temperature=0.1,
+            response_format={"type": "json_object"},
+        )
+    finally:
+        await client.close()  # close within the loop — see categorize_items
     raw = strip_markdown_fences(response.choices[0].message.content or "")
     parsed = json.loads(raw)
 
-    cat = str(parsed.get("category", "others")).lower().strip()
-    if cat not in VALID_CATEGORIES:
-        cat = next((v for v in VALID_CATEGORIES if v in cat), "others")
+    cat = _coerce_category(parsed.get("category", "others"))
 
     decoded = str(parsed.get("item", "")).strip() or item_name
     log.info("Categorized with context: '%s' → '%s' (%s)", item_name, decoded, cat)

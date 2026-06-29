@@ -7,6 +7,19 @@
 receipts/
 uploads/
 
+# ── Web-search cache (regenerated at runtime) ─────────────────────────────────
+cache/
+
+# ── Test fixtures & output (personal receipt data) ────────────────────────────
+# Keep the folders (via .gitkeep) but never commit the receipts, your real
+# subtotals, or the captured test log.
+tests/pdfs/*
+!tests/pdfs/.gitkeep
+tests/images/*
+!tests/images/.gitkeep
+tests/test.json
+pytest.out
+
 # ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]

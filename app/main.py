@@ -17,7 +17,6 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
 from app.pipeline import process_receipts
-from app.utils import pdf_to_images
 
 # ── Logging Setup ────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -78,16 +77,10 @@ async def upload_receipts(
         with open(dest, "wb") as buf:
             shutil.copyfileobj(file.file, buf)
 
-        if ext == ".pdf":
-            # Convert each page to a PNG and queue those instead of the PDF.
-            # The rendered PNGs go into the same output_dir so store_images
-            # and pipeline cleanup both work correctly.
-            image_paths = pdf_to_images(dest, output_dir)
-            saved_paths.extend(image_paths)
-            os.remove(dest)  # the PDF itself is no longer needed
-            log.info("Expanded PDF '%s' into %d image(s)", file.filename, len(image_paths))
-        else:
-            saved_paths.append(dest)
+        # PDFs are handled inside the pipeline: a digital PDF is read from its
+        # text layer (no OCR), a scanned PDF is rendered and OCR'd. Just queue
+        # the saved path as-is for both PDFs and images.
+        saved_paths.append(dest)
 
     log.info("Saved %d file(s). Queuing background processing...", len(saved_paths))
 

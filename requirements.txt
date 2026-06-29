@@ -4,6 +4,8 @@ python-multipart
 openai
 httpx
 pydantic-settings
-ddgs
 rapidfuzz
 pymupdf
+opencv-python-headless
+numpy
+pytest

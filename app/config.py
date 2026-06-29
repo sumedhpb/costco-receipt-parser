@@ -1,4 +1,4 @@
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     # ── Slack ─────────────────────────────────────────────────────────────────
     slack_webhook_url: str
 
+    # ── Web Search Fallback ─────────────────────────────────────────────────────
+    # Self-hosted SearXNG instance used to enrich items the reasoning model flagged
+    # as uncertain. Best-effort only — never affects prices/subtotal.
+    searxng_url: str = "http://searxng:8080"
+    web_search_enabled: bool = True
+
     # ── Image Storage ─────────────────────────────────────────────────────────
     store_images: bool = True
     storage_dir: str = "uploads"
@@ -29,8 +35,9 @@ class Settings(BaseSettings):
     # ── Retry Logic ───────────────────────────────────────────────────────────
     max_retries: int = 2
 
-    class Config:
-        env_file = ".env"
+    # extra="ignore": .env is shared with docker-compose and may hold vars meant
+    # for other services (e.g. SEARXNG_SECRET) that aren't app settings.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
 settings = Settings()

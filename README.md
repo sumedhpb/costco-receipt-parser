@@ -45,6 +45,18 @@ For detailed technical design, see the [Architecture Overview](ARCHITECTURE.md).
 ## Usage
 Upload one or more images of a single Costco receipt at http://your-ip:8000
 
+## Tests
+Add some receipts in `tests/pdfs` &/or `tests/images`, create `tests/test.json` (copy `tests/test.json.example`) with each filename → expected subtotal, and run the below:
+```bash
+cp tests/test.json.example tests/test.json   # then edit with your receipts
+nohup docker compose run --rm -T app pytest -v > pytest.out 2>&1 &
+```
+
+To also fire the real Slack notification per receipt (full end-to-end run; requires `SLACK_WEBHOOK_URL`):
+```bash
+docker compose run --rm -T -e TEST_SLACK_NOTIFY=true app pytest -v
+```
+
 # Example of response on slack
 ```
 Receipt Processing Summary

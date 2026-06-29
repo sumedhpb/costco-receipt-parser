@@ -1,0 +1,20 @@
+# SearXNG configuration for the receipt parser's web-search fallback.
+# Inherits SearXNG's built-in defaults; only the overrides below matter.
+use_default_settings: true
+
+server:
+  # Left as the well-known sentinel on purpose: the container replaces
+  # "ultrasecretkey" with the SEARXNG_SECRET env var (set it in .env) at startup,
+  # so the real secret is never committed. If SEARXNG_SECRET is unset it falls
+  # back to this default — fine for an internal-only instance.
+  secret_key: "ultrasecretkey"
+  # The app is the only caller on a private network, so disable the bot limiter
+  # — otherwise it would reject our programmatic JSON requests.
+  limiter: false
+
+search:
+  # JSON output is disabled by default; the app needs it.
+  formats:
+    - html
+    - json
+  default_lang: en
